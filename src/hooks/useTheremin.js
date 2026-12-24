@@ -333,6 +333,7 @@ export function useTheremin() {
   const dryGainRef = useRef(null)
   const wetGainRef = useRef(null)
   const reverbNodeRef = useRef(null)
+  const outputGainRef = useRef(null)
 
   const [scale, setScale] = useState('major')
   const [synthPack, setSynthPack] = useState('ethereal')
@@ -371,15 +372,18 @@ export function useTheremin() {
     dryGain.gain.value = 0.7
     const wetGain = audioCtx.createGain()
     wetGain.gain.value = 0.3
+    const outputGain = audioCtx.createGain()
     const reverbNode = await createReverb(audioCtx)
 
     reverbNode.connect(wetGain)
-    dryGain.connect(audioCtx.destination)
-    wetGain.connect(audioCtx.destination)
+    dryGain.connect(outputGain)
+    wetGain.connect(outputGain)
+    outputGain.connect(audioCtx.destination)
 
     dryGainRef.current = dryGain
     wetGainRef.current = wetGain
     reverbNodeRef.current = reverbNode
+    outputGainRef.current = outputGain
 
     // Mouth-controlled siren — sawtooth that sweeps up with openness
     const mouthOsc = audioCtx.createOscillator()
@@ -409,6 +413,36 @@ export function useTheremin() {
 
     setIsAudioStarted(true)
   }, [createReverb, synthPack])
+
+  // Animation frames stop in a hidden tab, so nothing would end the last note.
+  // Fade out and suspend until the page is visible; voice gains stay as they
+  // were, so a sustained note comes back too.
+  useEffect(() => {
+    if (!isAudioStarted) return
+    const audioCtx = audioCtxRef.current
+    const output = outputGainRef.current.gain
+    let suspendTimer
+
+    const followVisibility = () => {
+      clearTimeout(suspendTimer)
+      output.setTargetAtTime(document.hidden ? 0 : 1, audioCtx.currentTime, 0.02)
+      if (document.hidden) {
+        suspendTimer = setTimeout(() => audioCtx.suspend(), 200)
+      } else {
+        audioCtx.resume().catch(() => {})
+      }
+    }
+
+    followVisibility()
+    document.addEventListener('visibilitychange', followVisibility)
+    // Corrects a suspend that only settles after the page is visible again
+    audioCtx.addEventListener('statechange', followVisibility)
+    return () => {
+      clearTimeout(suspendTimer)
+      document.removeEventListener('visibilitychange', followVisibility)
+      audioCtx.removeEventListener('statechange', followVisibility)
+    }
+  }, [isAudioStarted])
 
   // Rebuild voices when synth pack changes
   useEffect(() => {
